@@ -1,6 +1,6 @@
 /* 고양현장노트 서비스 워커: 앱 파일을 폰에 저장해 인터넷 없이도 열리게 한다. */
-const V = 'field-note-v66';
-const SHELL = ['./', './index.html', './auth.js', './stat.js', './manifest.json', './icon-192.png', './icon-512.png'];
+const V = 'field-note-v67';
+const SHELL = ['./', './index.html', './fb.js', './auth.js', './stat.js', './manifest.json', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
@@ -11,6 +11,7 @@ self.addEventListener('fetch', e => {
   const r = e.request;
   if (r.method !== 'GET') return;
   const u = new URL(r.url);
+  if (u.pathname.endsWith('/admin.html')) return;    // 관리자 화면은 저장하지 않는다
   if (u.origin !== location.origin) return;          // 배경지도 등 외부 요청은 그대로 인터넷으로
   e.respondWith(caches.match(r, { ignoreSearch: true }).then(hit => {
     const net = fetch(r).then(res => {

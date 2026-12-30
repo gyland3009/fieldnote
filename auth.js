@@ -1,5 +1,5 @@
 /* 로그인·권한 확인. 보호 자료의 키는 메모리에만 두고 저장하지 않는다. */
-const AUTH_URL = 'https://script.google.com/macros/s/AKfycbyAoJ_Gs9TjnjnCGatu9T3FG1A9BEJ-LK9lmvMSGRqi4rApjBup43qfEAFu7NwVU2V4/exec';   // ← 권한관리용 Apps Script 웹 앱(/exec) 주소
+const TOKEN_HOURS = 8;   // 로그인 유지 시간
 
 const AUTH = (() => {
   let done;
@@ -16,11 +16,65 @@ const AUTH = (() => {
     try { return !(JSON.parse(atob(token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))).exp > Date.now()) }
     catch (e) { return true }
   };
-  const call = async body => {
-    if (!AUTH_URL) throw new Error('서버 주소가 설정되지 않았습니다.');
-    try { return await (await fetch(AUTH_URL, { method: 'POST', body: JSON.stringify(body) })).json() }
-    catch (e) { throw new Error('서버에 연결할 수 없습니다. 인터넷을 확인하세요.') }
+  // 파이어베이스 로그인 정보(확인증 갱신용). 아이디별 앱 토큰(fn_token)과 함께 만들고 함께 지운다.
+  let fb = null;
+  try { fb = JSON.parse(get('fn_fb')) } catch (e) {}
+  const keep = ses => { fb = ses; ses.save = () => { if (fb === ses) set('fn_fb', JSON.stringify(ses)) }; ses.save() };
+  if (fb && fb.rt) keep(fb); else token = '';
+  const drop = () => { token = ''; fb = null; set('fn_token', ''); set('fn_fb', '') };
+
+  // 명단 확인: 등록되어 있고 사용 중인 담당자인가
+  async function account(ses) {
+    const u = await FB.get(ses, 'users', ses.uid);
+    if (!u) throw new Error('담당자로 등록되지 않은 아이디입니다. 관리자에게 문의하세요.');
+    if (u.active !== true) throw new Error('사용이 중지된 아이디입니다. 관리자에게 문의하세요.');
+    return u;
+  }
+  const actions = {
+    async login({ id, password, newPassword }) {
+      id = id.toLowerCase();
+      let ses;
+      try { ses = await FB.signIn(id, password) }
+      catch (e) {
+        if (e.net) throw e;
+        throw new Error(/TOO_MANY/.test(e.code) ? '여러 번 틀려 잠시 잠겼습니다. 잠시 후 다시 시도하세요.' : /USER_DISABLED/.test(e.code) ? '사용이 중지된 아이디입니다. 관리자에게 문의하세요.' : '아이디 또는 비밀번호가 맞지 않습니다.');
+      }
+      const u = await account(ses);
+      if (u.mustChange) {                       // 임시 비밀번호: 새 비밀번호를 정해야 들어갈 수 있다
+        const bad = newPassword ? weakPw(newPassword, u.id, password) : '새 비밀번호를 정해 주세요.';
+        if (bad) return { ok: false, change: true, error: bad };
+        await FB.setPassword(ses, newPassword);
+        await FB.commit(ses, [{ set: ['users', ses.uid, { mustChange: false }], only: ['mustChange'] }]);
+      }
+      keep(ses);
+      const body = btoa(JSON.stringify({ id: u.id, exp: Date.now() + TOKEN_HOURS * 3600e3 })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      return { ok: true, token: body + '.fb' };
+    },
+    async check() { await account(fb); return { ok: true } },
+    async key({ name }) {
+      const u = await account(fb), until = (u.perms || {})[name];
+      let k = null;
+      try { k = await FB.get(fb, 'keys', name) }
+      catch (e) {
+        if (e.net || e.status !== 403) throw e;
+        throw new Error("'" + name + "' 자료의 " + (until ? '승인 기간이 끝났습니다.' : '열람 승인이 없습니다.') + ' 관리자에게 문의하세요.');
+      }
+      if (!k) throw new Error("'" + name + "' 자료의 키가 등록되지 않았습니다. 관리자에게 문의하세요.");
+      // 폰에 저장할 때 쓰는 키: 자료별 비밀값(local)과 아이디로 만든다. 자료 키를 바꿔도 달라지지 않는다.
+      const h = await crypto.subtle.importKey('raw', b64(k.local), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      const lk = new Uint8Array(await crypto.subtle.sign('HMAC', h, new TextEncoder().encode(u.id)));
+      return { ok: true, key: k.key, localKey: btoa(String.fromCharCode(...lk)), until };
+    }
   };
+  // 서버에 닿지 못하면 예외, 서버가 거절하면 { ok:false, error }
+  async function call(body) {
+    if (body.action !== 'login' && !fb) return { ok: false, error: '다시 로그인하세요.' };
+    try { return await actions[body.action](body) }
+    catch (e) {
+      if (e.net) throw e;
+      return { ok: false, error: e.dead || e.status === 401 ? '다시 로그인하세요.' : e.status ? '서버가 요청을 거절했습니다. (' + e.code + ')' : e.message };
+    }
+  }
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const aes = s => crypto.subtle.importKey('raw', b64(s), 'AES-GCM', false, ['encrypt', 'decrypt']);
   const dec = (key, iv, data) => crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
@@ -37,6 +91,8 @@ const AUTH = (() => {
     if (!r.ok) throw new Error(r.error);
     localKeys[name] = await aes(r.localKey);
     lastOk = Date.now();
+    const left = r.until ? Math.ceil((r.until - Date.now()) / 864e5) : 99;
+    if (left <= 7) setTimeout(() => { if (typeof toast === 'function') toast("'" + name + "' 승인이 " + left + '일 안에 끝납니다. 그 전에 내보내거나 관리자에게 연장을 요청하세요', 6000) }, 3000);
     return aes(r.key);
   }
   // .enc 형식: 'FNE1' + 자료명 길이(1바이트) + 자료명 + iv(12) + 암호문
@@ -76,7 +132,7 @@ const AUTH = (() => {
         token = r.token; set('fn_token', token);
         if (prevId && idOf(token) !== prevId) {          // 다른 사람이 로그인: 앞사람 화면을 치우고 새로 연다
           msg.textContent = '앞 사용자의 기록을 저장하는 중…';
-          if (!await beforeLeave()) { token = ''; set('fn_token', ''); throw new Error('앞 사용자의 기록을 저장하지 못했습니다. 앱을 닫지 말고 앞 사용자가 다시 로그인해 내보내 주세요.') }
+          if (!await beforeLeave()) { drop(); throw new Error('앞 사용자의 기록을 저장하지 못했습니다. 앱을 닫지 말고 앞 사용자가 다시 로그인해 내보내 주세요.') }
           return location.reload();
         }
         d.remove(); done();
@@ -85,12 +141,12 @@ const AUTH = (() => {
     };
   }
 
-  function logout() { token = ''; set('fn_token', ''); location.reload() }
+  function logout() { drop(); location.reload() }
 
   // 로그인이 만료되면 새로고침하지 않고 그 위에 로그인 창만 띄운다(찍은 사진·입력 중인 메모를 잃지 않게).
   function relogin() {
     const prev = idOf(token);
-    token = ''; set('fn_token', '');
+    drop();
     showLogin(prev);
   }
 
@@ -140,7 +196,7 @@ const AUTH = (() => {
         const r = await call({ action: 'check', token });
         if (r.ok) return done();
       } catch (e) { return done() }          // 통신 불가: 유효시간 안에서는 일반 자료만 사용
-      token = ''; set('fn_token', '');
+      drop();
     }
     showLogin();
   }
@@ -151,6 +207,12 @@ const AUTH = (() => {
 
   return {
     ready, logout,
+    async stat(rows) {                       // 사용통계 저장. rows: [{ day, device, ver, counts }]
+      const ses = fb; if (!ses) return false;
+      for (let i = 0; i < rows.length; i += 10)
+        await FB.commit(ses, rows.slice(i, i + 10).map(r => ({ set: ['stats', ses.uid + '_' + r.day + '_' + r.device, Object.assign({ uid: ses.uid, at: new Date() }, r)] })));
+      return true;
+    },
     onLeave(fn) { beforeLeave = fn },
     // 보호 업무의 사진·메모·속성 수정값을 폰에 저장하기 전에 암호화/복호화한다. aad: 저장 위치(다른 칸과 바꿔치기 방지)
     async encBytes(name, bytes, aad) {

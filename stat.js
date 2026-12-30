@@ -1,5 +1,5 @@
 /* 사용통계: 로그인 아이디 기준의 기능별 사용 횟수만 전송한다. 좌표·사진·메모 내용은 보내지 않는다. */
-const APP_VER = 'v66';
+const APP_VER = 'v67';
 
 // 로그인 토큰에서 아이디를 읽는다. 기록은 아이디별로 따로 쌓는다.
 function statToken(){try{return localStorage.getItem('fn_token')||''}catch(e){return ''}}
@@ -26,13 +26,15 @@ function statAskDept(){   // 부서는 users 시트의 값을 쓰므로 묻지 �
 let statBusy=false;
 async function statSend(){
   const s=statLoad(),id=statId();
-  if(statBusy||!AUTH_URL||!id||!s.days||!navigator.onLine)return;
+  if(statBusy||!id||!s.device||!s.days||!navigator.onLine)return;
+  const sent=s.sent||{},due=Object.keys(s.days).filter(d=>JSON.stringify(s.days[d])!==sent[d]).sort().slice(-60);   // 바뀐 날짜만 보낸다
+  if(!due.length)return;
   statBusy=true;
   try{
-    const res=await fetch(AUTH_URL,{method:'POST',body:JSON.stringify({action:'stat',token:statToken(),device:s.device,ver:APP_VER,days:s.days})});
-    if((await res.json()).ok&&statId()===id){   // 받은 것이 확인되면 60일 지난 기록만 정리
+    if(await AUTH.stat(due.map(day=>({day,device:s.device,ver:APP_VER,counts:s.days[day]})))&&statId()===id){   // 받은 것이 확인되면 60일 지난 기록만 정리
       const t=statLoad(),old=statDay(new Date(Date.now()-60*864e5));
-      Object.keys(t.days||{}).forEach(d=>{if(d<old)delete t.days[d]});statSave(t)}
+      t.sent=t.sent||{};due.forEach(d=>t.sent[d]=JSON.stringify(s.days[d]));
+      Object.keys(t.days||{}).forEach(d=>{if(d<old){delete t.days[d];delete t.sent[d]}});statSave(t)}
   }catch(e){}
   statBusy=false;
 }

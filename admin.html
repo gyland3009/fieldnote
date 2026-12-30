@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; img-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>고양현장노트 관리자</title>
+<style>
+:root{--bg:#f2f3ef;--sf:#fff;--ink:#1b221d;--mut:#5a655d;--line:#d6dbd2;--acc:#d1431a;--ok:#2b7a4b;--bad:#b3261e}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Noto Sans KR",system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:12px 16px 90px}
+h1{font-size:18px;margin:0;flex:1}h2{font-size:17px;margin:18px 0 8px}
+header{display:flex;align-items:center;gap:8px;background:var(--sf);border-bottom:1px solid var(--line);padding:10px 16px}
+button{font:inherit;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--sf);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}button.bad{color:var(--bad);border-color:var(--bad)}button:disabled{opacity:.5}
+input,select{font:inherit;font-size:16px;width:100%;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+input[type=checkbox]{width:22px;min-height:22px;height:22px;flex:none;accent-color:var(--acc)}
+label{display:block;margin:10px 0;font-weight:700;font-size:13px}label.ck{display:flex;gap:10px;align-items:center;font-size:15px;font-weight:400}
+.tabs{display:flex;gap:6px;margin-bottom:12px}.tabs button{flex:1}.tabs [aria-pressed=true]{background:var(--ink);color:#fff}
+.card{background:var(--sf);border:1px solid var(--line);border-radius:10px;padding:12px;margin:8px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.row>*{flex:1 1 130px}
+.mut{color:var(--mut);font-size:13px}.tag{display:inline-block;font-size:12px;border-radius:99px;padding:1px 8px;margin:3px 4px 0 0;background:#e3efe7;color:var(--ok)}.tag.x{background:#f8e3e1;color:var(--bad)}
+.err{color:var(--bad)}.mono{font-family:ui-monospace,Consolas,monospace;word-break:break-all;background:var(--bg);padding:8px;border-radius:6px;user-select:all}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:right}td:nth-child(-n+3),th:nth-child(-n+3){text-align:left}
+dialog{border:0;border-radius:14px;padding:16px;width:min(94vw,520px);max-height:90vh;overflow:auto}dialog::backdrop{background:rgba(0,0,0,.5)}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#202823;color:#fff;padding:10px 16px;border-radius:10px;max-width:92vw;opacity:0;transition:.2s;pointer-events:none;z-index:9}#toast.on{opacity:1}
+</style></head><body>
+<header><h1>고양현장노트 관리자</h1><button id="out" hidden>로그아웃</button></header>
+<main>
+<form id="login" class="card"><h2>관리자 로그인</h2>
+<label>관리자 메일<input id="em" type="email" autocomplete="username" required></label>
+<label>비밀번호<input id="pw" type="password" autocomplete="current-password" required></label>
+<button class="pri" style="width:100%">로그인</button><p class="err" id="lmsg" role="alert"></p></form>
+<section id="need" class="card" hidden><h2>관리자 등록이 필요합니다</h2>
+<p>로그인은 되었지만 아직 관리자로 등록되지 않은 계정입니다. 파이어베이스 콘솔의 <b>Firestore Database</b>에서 한 번만 등록하세요.</p>
+<ol><li><b>컬렉션 시작</b>(이미 있으면 admins 선택) → 컬렉션 ID: <b>admins</b></li><li><b>문서 ID</b>에 아래 값을 붙여 넣기</li><li>필드 이름 <b>name</b>, 값에 관리자 이름을 넣고 저장</li></ol>
+<p class="mono" id="uid"></p><div class="row"><button id="cpuid">값 복사</button><button class="pri" id="again">등록했음, 다시 확인</button></div></section>
+<section id="app" hidden>
+<div class="tabs"><button data-t="users">담당자</button><button data-t="keys">자료 키</button><button data-t="stats">통계</button></div>
+<div id="view"></div></section></main>
+<dialog id="dlg"></dialog><div id="toast" role="status"></div>
+<script src="./fb.js"></script>
+<script>
+'use strict';
+const $=s=>document.querySelector(s),esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let ses=null,users=[],keys=[],tab='users',tt=0;
+const toast=(m,ms=3000)=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),ms)};
+const why=e=>e.net?e.message:e.dead||e.status===401?'로그인이 끝났습니다. 다시 로그인하세요.':e.status===403?'권한이 없습니다. 보안 규칙이 게시되었는지 확인하세요.':e.status?'서버가 거절했습니다: '+e.code:e.message;
+const day=d=>d.toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'});
+const endOf=v=>new Date(v+'T23:59:59+09:00');            // 만료일 당일까지 허용
+const copy=async t=>{try{await navigator.clipboard.writeText(t);toast('복사했습니다')}catch(e){toast('글자를 길게 눌러 복사하세요')}};
+const b64=n=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n))));
+function tempPw(){const L='abcdefghjkmnpqrstuvwxyz',N='23456789',r=crypto.getRandomValues(new Uint32Array(10));return [...r].map((x,i)=>i%3===2?N[x%N.length]:L[x%L.length]).join('')}
+/* 버튼을 누르는 동안 잠그고 오류를 보여준다 */
+const run=(b,fn)=>async e=>{if(e)e.preventDefault();b.disabled=true;try{await fn()}catch(x){console.warn(x);toast(why(x),6000)}b.disabled=false};
+const bind=(s,fn)=>{const b=$(s);if(b)b.onclick=run(b,fn)};
+function open(html){const d=$('#dlg');d.innerHTML=html;if(!d.open)d.showModal();d.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>d.close())}
+
+// ---------- 로그인 (이 창을 닫으면 로그인도 끝난다) ----------
+const keep=()=>sessionStorage.setItem('fn_admin',JSON.stringify(ses));
+async function enter(){
+  $('#login').hidden=true;$('#out').hidden=false;
+  const ok=await FB.get(ses,'admins',ses.uid);
+  $('#need').hidden=!!ok;$('#app').hidden=!ok;$('#uid').textContent=ses.uid;
+  if(ok)await show('users')}
+$('#login').onsubmit=async e=>{e.preventDefault();const m=$('#lmsg');m.textContent='확인 중…';
+  try{ses=await FB.signIn($('#em').value.trim(),$('#pw').value);ses.save=keep;keep();$('#pw').value='';m.textContent='';await enter()}
+  catch(x){$('#login').hidden=false;m.textContent=x.net?x.message:/TOO_MANY/.test(x.code)?'여러 번 틀려 잠시 잠겼습니다. 잠시 후 다시 시도하세요.':x.status===400?'메일 또는 비밀번호가 맞지 않습니다.':why(x)}};
+$('#out').onclick=()=>{sessionStorage.removeItem('fn_admin');location.reload()};
+$('#cpuid').onclick=()=>copy(ses.uid);$('#again').onclick=run($('#again'),async()=>{await enter();if($('#app').hidden)toast('아직 등록되지 않았습니다. 문서 ID를 확인하세요')});
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=run(b,()=>show(b.dataset.t)));
+async function show(t){tab=t;document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
+  if(t==='stats')return viewStats();
+  $('#view').innerHTML='<p class="mut">불러오는 중…</p>';
+  [users,keys]=await Promise.all([FB.list(ses,'users'),FB.list(ses,'keys')]);
+  users.sort((a,b)=>String(a.id).localeCompare(b.id));keys.sort((a,b)=>a._id.localeCompare(b._id,'ko'));
+  t==='users'?viewUsers():viewKeys()}
+const save=ops=>FB.commit(ses,ops);
+const plain=o=>{const c=Object.assign({},o);delete c._id;return c};
+
+// ---------- 담당자 ----------
+function viewUsers(){
+  $('#view').innerHTML=`<div class="row"><input id="q" placeholder="아이디·이름·부서 찾기"><button class="pri" id="add">＋ 담당자 추가</button></div><p class="mut">${users.length}명</p><div id="ul"></div>`;
+  const draw=()=>{const q=$('#q').value.trim().toLowerCase();
+    $('#ul').innerHTML=users.filter(u=>!q||[u.id,u.name,u.dept].join(' ').toLowerCase().includes(q)).map(u=>`<div class="card"><b>${esc(u.name||'이름 없음')}</b> <span class="mut">${esc(u.id)} · ${esc(u.dept||'부서 미입력')}</span><br>
+      ${u.active===true?'':'<span class="tag x">사용 중지</span>'}${u.mustChange?'<span class="tag x">임시 비밀번호</span>':''}${Object.entries(u.perms||{}).map(([k,d])=>`<span class="tag ${d>Date.now()?'':'x'}">${esc(k)} ~${day(d)}${d>Date.now()?'':' 만료'}</span>`).join('')}
+      <div class="row"><button data-ed="${esc(u._id)}">수정·승인</button><button data-pw="${esc(u._id)}">비밀번호 재발급</button></div></div>`).join('')||'<p class="mut">담당자가 없습니다.</p>';
+    $('#ul').querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>edit(users.find(u=>u._id===b.dataset.ed)));
+    $('#ul').querySelectorAll('[data-pw]').forEach(b=>b.onclick=()=>reissue(users.find(u=>u._id===b.dataset.pw)))};
+  $('#q').oninput=draw;draw();$('#add').onclick=()=>edit(null)}
+const permRows=u=>keys.length?keys.map((k,i)=>{const d=u&&(u.perms||{})[k._id];return `<label>${esc(k._id)} 열람 만료일 (비우면 승인 없음)<input type="date" data-pi="${i}" value="${d?day(d):''}"></label>`}).join(''):'<p class="mut">등록된 보호 자료가 없습니다. [자료 키] 탭에서 먼저 추가하면 여기에 승인 칸이 생깁니다.</p>';
+function edit(u){
+  open(`<h2>${u?'담당자 수정':'담당자 추가'}</h2>
+  <label>아이디 (영문 소문자·숫자)<input id="fi" autocapitalize="none" autocomplete="off" value="${esc(u?u.id:'')}" ${u?'disabled':''}></label>
+  <label>이름<input id="fn" value="${esc(u?u.name:'')}"></label><label>담당부서<input id="fd" value="${esc(u?u.dept:'')}"></label>
+  ${u?'':`<label>처음 비밀번호 (8자 이상, 영문+숫자)<input id="fp" autocapitalize="none" autocomplete="off" value="${tempPw()}"></label><label class="ck"><input type="checkbox" id="fc" checked> 첫 로그인 때 본인이 비밀번호를 바꾸게 하기</label>`}
+  <label class="ck"><input type="checkbox" id="fa" ${!u||u.active===true?'checked':''}> 사용</label><h2>보호 자료 승인</h2>${permRows(u)}
+  <div class="row"><button data-x>취소</button><button class="pri" id="sv">저장</button></div>${u?'<div class="row"><button class="bad" id="rm">명단에서 삭제</button></div>':''}`);
+  bind('#sv',async()=>{
+    const id=u?u.id:$('#fi').value.trim().toLowerCase(),perms=Object.assign({},u&&u.perms);
+    document.querySelectorAll('[data-pi]').forEach(i=>{const k=keys[+i.dataset.pi]._id;if(i.value)perms[k]=endOf(i.value);else delete perms[k]});
+    const d=Object.assign(u?plain(u):{},{id,name:$('#fn').value.trim(),dept:$('#fd').value.trim(),active:$('#fa').checked,perms});
+    if(!d.name)return toast('이름을 입력하세요');
+    if(u){await save([{set:['users',u._id,d],only:['name','dept','active','perms']}]);$('#dlg').close();toast('저장했습니다');return show('users')}
+    if(!ID_RE.test(id))return toast('아이디는 영문 소문자와 숫자 2~30자입니다 (중간에 . _ - 가능)');
+    if(users.some(x=>x.id===id))return toast('이미 있는 아이디입니다');
+    const pw=$('#fp').value.trim(),bad=weakPw(pw,id);if(bad)return toast(bad);
+    d.mustChange=$('#fc').checked;
+    await make(id,pw,d,[]);await show('users');given(d,pw)});
+  let armed=false;
+  bind('#rm',async()=>{if(!armed){armed=true;$('#rm').textContent='정말 삭제 (한 번 더 누르세요)';return}
+    await save([{del:['users',u._id]}]);$('#dlg').close();toast('삭제했습니다. 이 아이디로는 더 이상 들어올 수 없습니다');await show('users')})}
+/* 로그인 계정을 만들고 명단에 넣는다. extra: 함께 처리할 작업(재발급 때 예전 명단 삭제) */
+async function make(id,pw,d,extra){
+  let uid;
+  try{uid=await FB.signUp(id,pw)}
+  catch(e){if(e.code!=='EMAIL_EXISTS')throw e;
+    try{uid=(await FB.signIn(id,pw)).uid}           // 지난번에 계정만 만들어지고 명단 저장이 끊긴 경우 이어서 처리
+    catch(x){if(x.net)throw x;throw Object.assign(new Error('EXISTS'),{exists:true})}}
+  await save([{set:['users',uid,d]},...extra.filter(o=>o.del[1]!==uid)])}
+const given=(d,pw)=>{open(`<h2>로그인 정보</h2><p>${esc(d.name)} 님에게만 전달하세요. 이 창을 닫으면 비밀번호를 다시 볼 수 없습니다.</p><p class="mono">아이디: ${esc(d.id)}<br>비밀번호: ${esc(pw)}</p>${d.mustChange?'<p class="mut">첫 로그인 때 새 비밀번호를 정하게 됩니다.</p>':''}
+  <div class="row"><button id="cp">복사</button><button class="pri" data-x>닫기</button></div>`);$('#cp').onclick=()=>copy('아이디: '+d.id+'\n비밀번호: '+pw)};
+const existsHelp=id=>`<p>먼저 예전 로그인 계정을 지워야 합니다.</p><ol><li>파이어베이스 콘솔 → <b>Authentication → 사용자</b></li><li>아래 메일을 찾아 오른쪽 <b>⋮ → 계정 삭제</b></li><li>이 화면으로 돌아와 다시 누르기</li></ol><p class="mono">${esc(FB.idToEmail(id))}</p>`;
+function reissue(u){
+  open(`<h2>${esc(u.name)} 비밀번호 재발급</h2>${existsHelp(u.id)}<p class="mut">이름·부서·승인은 그대로 옮겨집니다. 폰에 저장된 기록도 같은 아이디로 다시 로그인하면 이어서 쓸 수 있습니다.</p>
+  <div class="row"><button data-x>취소</button><button class="pri" id="go">계정을 지웠음, 재발급</button></div>`);
+  bind('#go',async()=>{const pw=tempPw(),d=Object.assign(plain(u),{mustChange:true});
+    try{await make(u.id,pw,d,[{del:['users',u._id]}])}catch(e){if(e.exists)return toast('아직 예전 계정이 남아 있습니다. 콘솔에서 먼저 삭제하세요',5000);throw e}
+    await show('users');given(d,pw)})}
+
+// ---------- 자료 키 ----------
+function viewKeys(){
+  $('#view').innerHTML=`<p class="mut">보호 파일(.enc)을 여는 키입니다. 키를 바꾸면 encrypt.html로 파일을 다시 만들어 배포해야 합니다.</p><button class="pri" id="ka" style="width:100%">＋ 보호 자료 추가</button>
+  ${keys.map((k,i)=>`<div class="card"><b>${esc(k._id)}</b> <span class="mut">승인 ${users.filter(u=>u.active===true&&(u.perms||{})[k._id]>Date.now()).length}명</span><div class="row"><button data-ks="${i}">키 보기</button><button data-kc="${i}">키 바꾸기</button></div></div>`).join('')||'<p class="mut">등록된 자료가 없습니다.</p>'}`;
+  $('#ka').onclick=()=>keyDlg(null);
+  document.querySelectorAll('[data-ks]').forEach(b=>b.onclick=()=>{const k=keys[+b.dataset.ks];open(`<h2>${esc(k._id)} 자료의 키</h2><p class="mono">${esc(k.key)}</p><p class="mut">encrypt.html에만 입력하고 다른 사람에게 알려주지 마세요.</p><div class="row"><button id="cp">복사</button><button class="pri" data-x>닫기</button></div>`);$('#cp').onclick=()=>copy(k.key)});
+  document.querySelectorAll('[data-kc]').forEach(b=>b.onclick=()=>keyDlg(keys[+b.dataset.kc]))}
+function keyDlg(k){
+  open(`<h2>${k?esc(k._id)+' 키 바꾸기':'보호 자료 추가'}</h2>${k?'<p class="err">바꾸면 지금까지 나눠 준 .enc 파일은 새로 불러올 수 없습니다. 폰에 이미 불러온 업무는 그대로 열립니다.</p>':'<label>자료명 (예: 빗물받이)<input id="kn"></label>'}
+  <label>키 (기존 구글시트의 키를 쓰려면 붙여 넣고, 비우면 새로 만듭니다)<input id="kk" type="password" autocomplete="off"></label><div class="row"><button data-x>취소</button><button class="pri" id="sv">저장</button></div>`);
+  bind('#sv',async()=>{
+    const name=k?k._id:$('#kn').value.normalize('NFC').trim(),key=$('#kk').value.trim()||b64(32);
+    if(!name||/[\/`]|^\.|^__/.test(name)||new TextEncoder().encode(name).length>200)return toast('자료명을 확인하세요 (/ 는 쓸 수 없습니다)');
+    if(!k&&keys.some(x=>x._id===name))return toast('이미 있는 자료명입니다');
+    let n=0;try{n=atob(key).length}catch(e){}if(n!==32)return toast('키 형식이 올바르지 않습니다. 끝의 = 까지 모두 복사했는지 확인하세요');
+    await save([{set:['keys',name,{key,local:k?k.local:b64(32),at:new Date()}]}]);     // local은 폰 저장용이라 절대 바꾸지 않는다
+    $('#dlg').close();toast('저장했습니다');await show('keys')})}
+
+// ---------- 통계 ----------
+const SK=[['open','실행'],['photo','사진'],['memo','메모'],['add','점추가'],['del','점삭제'],['zip','ZIP'],['xlsx','엑셀']],num=v=>Math.max(0,Math.floor(Number(v)||0));
+async function viewStats(){
+  const to=day(new Date()),from=to.slice(0,8)+'01';
+  $('#view').innerHTML=`<div class="row"><label>시작일<input type="date" id="s1" value="${from}"></label><label>종료일<input type="date" id="s2" value="${to}"></label></div><div class="row"><button class="pri" id="sg">조회</button><button id="sc" disabled>엑셀용 CSV 받기</button></div><div id="sr"></div>`;
+  let rows=[];
+  const go=async()=>{$('#sr').innerHTML='<p class="mut">불러오는 중…</p>';
+    if(!users.length)users=await FB.list(ses,'users');
+    const by=Object.fromEntries(users.map(u=>[u._id,u]));
+    rows=(await FB.range(ses,'stats','day',$('#s1').value,$('#s2').value)).map(r=>Object.assign(r,{u:by[r.uid]||{id:'(삭제된 담당자)'}}));
+    const sum={};rows.forEach(r=>{const s=sum[r.u.id]=sum[r.u.id]||{u:r.u,days:new Set(),n:{}};s.days.add(r.day);SK.forEach(([k])=>s.n[k]=(s.n[k]||0)+num((r.counts||{})[k]))});
+    const L=Object.values(sum).sort((a,b)=>b.n.open-a.n.open);
+    $('#sr').innerHTML=L.length?`<div class="card tw"><table><tr><th>아이디</th><th>이름</th><th>담당부서</th><th>사용일수</th>${SK.map(k=>`<th>${k[1]}</th>`).join('')}</tr>${L.map(s=>`<tr><td>${esc(s.u.id)}</td><td>${esc(s.u.name)}</td><td>${esc(s.u.dept)}</td><td>${s.days.size}</td>${SK.map(([k])=>`<td>${s.n[k].toLocaleString()}</td>`).join('')}</tr>`).join('')}</table></div>`:'<p class="mut">이 기간의 기록이 없습니다.</p>';
+    $('#sc').disabled=!rows.length};
+  bind('#sg',go);
+  bind('#sc',async()=>{const c=v=>{let t=String(v==null?'':v);if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};
+    const out=[['날짜','아이디','이름','담당부서','기기','앱버전',...SK.map(k=>k[1]),'최종수신'],...rows.sort((a,b)=>a.day<b.day?-1:a.day>b.day?1:0).map(r=>[r.day,r.u.id,r.u.name,r.u.dept,r.device,r.ver,...SK.map(([k])=>num((r.counts||{})[k])),r.at instanceof Date?r.at.toLocaleString('sv-SE'):''])];
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+out.map(r=>r.map(c).join(',')).join('\r\n')],{type:'text/csv'}));a.download='고양현장노트_통계.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000)});
+  await go()}
+
+(async()=>{try{ses=JSON.parse(sessionStorage.getItem('fn_admin'))}catch(e){}if(ses&&ses.rt){ses.save=keep;try{await enter()}catch(e){$('#login').hidden=false;$('#lmsg').textContent=why(e)}}else ses=null})();
+</script></body></html>
