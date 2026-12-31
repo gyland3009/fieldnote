@@ -281,7 +281,8 @@ body:has(#app.rtpick) #toast{bottom:calc(200px + env(safe-area-inset-bottom,0px)
 .rtnav{margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 .rtnav h3{margin:0;font-size:14px;overflow-wrap:anywhere}
 .rtnav h3+.nav{margin-top:8px}
-.rtnav .nav+h3{margin-top:14px}
+.rtleg{margin:12px 0 0!important;font-size:14px}.rtleg+.nav{margin-top:6px}
+.rtone{margin-top:12px;border-top:1px solid var(--line)}.rtone summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-size:14px;overflow-wrap:anywhere}.rtone summary::after{content:'▾';margin-left:auto;padding-left:8px;color:var(--muted)}.rtone .nav{margin-top:0}
 
 #exitDlg{position:fixed;inset:0;z-index:95;background:rgba(10,14,12,.55);display:flex;align-items:center;justify-content:center;padding:16px}
 #exitDlg[hidden]{display:none}
@@ -2195,15 +2196,16 @@ function rtFit(){
   M.cx=(a+b)/2;M.cy=(c+d)/2;M.z=Math.max(3,Math.min(17,Math.log2(Math.min(M.w*.7/Math.max(b-a,1e-9),M.h*.6/Math.max(d-c,1e-9))/256)));requestDraw()}
 function rtDone(i){const r=rtRoute();rtSet(r.ids,r.done.includes(i)?r.done.filter(x=>x!==i):[...r.done,i]);requestDraw();openRoute()}
 function rtMove(i,d){const r=rtRoute(),a=[...r.ids],k=a.indexOf(i),j=k+d;if(k<0||j<0||j>=a.length)return;[a[k],a[j]]=[a[j],a[k]];rtSet(a,r.done);requestDraw();openRoute()}
-/* 남은 곳을 앞에서부터 최대 6곳 묶어 길찾기 주소를 만든다 */
-function rtLinks(){
-  const go=rtLeft().slice(0,RT_LEG);if(!go.length)return null;
+/* 남은 곳을 앞에서부터 6곳씩 묶는다. g번째 묶음의 길찾기 주소: 첫 묶음은 현재 위치에서, 다음 묶음은 앞 묶음의 마지막 출장지에서 출발한다 */
+function rtLinks(g=0){
+  const all=rtLeft(),go=all.slice(g*RT_LEG,(g+1)*RT_LEG);if(!go.length)return null;
+  const from=g?all[g*RT_LEG-1]:null;
   const sec=!!secName(),nm=f=>encodeURIComponent(sec?'조사 지점':(f.name.replace(/[,\/\\?#%&]/g,' ').trim()||'출장지')),la=f=>f.lat.toFixed(6),lo=f=>f.lng.toFixed(6);
   const k=go.map(f=>`${nm(f)},${la(f)},${lo(f)}`),end=go[go.length-1];
-  if(S.loc)k.unshift(`${encodeURIComponent('현재 위치')},${la(S.loc)},${lo(S.loc)}`);
-  return {n:go.length,
+  if(from)k.unshift(`${nm(from)},${la(from)},${lo(from)}`);else if(S.loc)k.unshift(`${encodeURIComponent('현재 위치')},${la(S.loc)},${lo(S.loc)}`);
+  return {go,
     kakao:'https://map.kakao.com/link/'+(k.length>1?'by/car/':'to/')+k.join('/'),
-    naver:'nmap://route/car?'+go.slice(0,-1).map((f,x)=>`v${x+1}lat=${la(f)}&v${x+1}lng=${lo(f)}&v${x+1}name=${nm(f)}&`).join('')+`dlat=${la(end)}&dlng=${lo(end)}&dname=${nm(end)}&appname=kr.fieldnote.web`}}
+    naver:'nmap://route/car?'+(from?`slat=${la(from)}&slng=${lo(from)}&sname=${nm(from)}&`:'')+go.slice(0,-1).map((f,x)=>`v${x+1}lat=${la(f)}&v${x+1}lng=${lo(f)}&v${x+1}name=${nm(f)}&`).join('')+`dlat=${la(end)}&dlng=${lo(end)}&dname=${nm(end)}&appname=kr.fieldnote.web`}}
 function openRoute(fresh){
   if(fresh){RT.edit=false;RT.ok=false;if(!S.loc)rtLocate().then(l=>{if(l&&$('#rtDlg')&&!RT.edit)openRoute()})}
   const r=rtRoute();if(!r.ids.length){if(!$('#modal').hidden)closeModal();rtRefresh();return}
@@ -2215,12 +2217,13 @@ function openRoute(fresh){
   if(!nx)nav='<div class="rtnav"><h3>모두 다녀왔습니다</h3></div>';
   else if(sec&&!RT.ok)nav='<button class="btn pri" data-act="rtAsk" style="width:100%;margin-top:8px">길찾기 (외부 지도로 좌표 전송)</button>';
   else{
-    const one=navLinks(nx),all=rtLinks();
+    const one=navLinks(nx),legs=[];for(let g=0,u;(u=rtLinks(g));g++)legs.push(u);
     nav=`<div class="rtnav">${sec?'<p class="warn">보호 업무입니다. 아래 버튼을 누르면 출장지와 현재 위치의 좌표가 카카오·네이버로 전송됩니다.</p>':''}
-      <h3>다음 출장지: ${no(nx)}. ${esc(nx.name)}</h3><div class="nav">${A(one.kakao,'','카카오맵')}${A(one.naver,'','네이버지도')}</div>
-      ${all.n>1?`<h3>${left.length>all.n?`앞의 ${all.n}곳 이어서 길찾기`:`남은 ${all.n}곳 이어서 길찾기`}</h3><div class="nav">${A(all.kakao,'rtKakao','카카오맵')}${A(all.naver,'','네이버지도')}</div>
-      ${S.loc?'':`<p class="nav-h">현재 위치를 몰라 카카오맵은 ${no(nx)}번 출장지에서 출발합니다.</p>`}
-      ${left.length>all.n?`<p class="nav-h">지도 앱은 한 번에 ${RT_LEG}곳까지 받습니다. 다녀온 곳에 [완료]를 누르면 다음 곳부터 이어집니다.</p>`:''}`:''}</div>`}
+      <h3>남은 ${left.length}곳 전체 길찾기${legs.length>1?` (${legs.length}번에 나눠 안내)`:''}</h3>
+      ${legs.length>1?`<p class="nav-h">지도 앱이 한 번에 ${RT_LEG}곳까지만 받아 나눴습니다. 앞 구간을 마친 뒤 다음 구간을 누르세요.</p>`:''}
+      ${legs.map((u,g)=>`<p class="rtleg">${legs.length>1?`<b>${g+1}구간 · ${u.go.length}곳</b> `:''}${u.go.map(no).join(' → ')}번</p><div class="nav">${A(u.kakao,`rtKakao" data-g="${g}`,'카카오맵')}${A(u.naver,'','네이버지도')}</div>`).join('')}
+      ${S.loc||left.length<2?'':`<p class="nav-h">현재 위치를 몰라 카카오맵은 ${no(nx)}번 출장지에서 출발합니다.</p>`}
+      ${left.length>1?`<details class="rtone"><summary>다음 1곳만 길찾기: ${no(nx)}. ${esc(nx.name)}</summary><div class="nav">${A(one.kakao,'','카카오맵')}${A(one.naver,'','네이버지도')}</div></details>`:''}</div>`}
   openModal(`<div class="dlg" id="rtDlg"><h2>출장경로</h2>
     <p class="muted">${r.ids.length}곳 중 ${r.done.length}곳 완료${sum?` · 남은 직선거리 ${fmtDist(sum)}`:''}</p>${nav}
     <ol class="rtlist">${r.ids.map((i,k)=>{const f=r.at.get(i),dn=r.done.includes(i),d=leg.get(i);
@@ -2633,7 +2636,7 @@ document.addEventListener('click',async e=>{
     case 'rtEdit':RT.edit=!RT.edit;openRoute();break;
     case 'rtGo':closeModal();setTab('map');select(+b.dataset.i,true);break;
     case 'rtAsk':RT.ok=true;openRoute();break;
-    case 'rtKakao':{const u=rtLinks();if(u)b.href=u.kakao;break}   // 누르는 순간의 현재 위치로 출발지를 맞춘다
+    case 'rtKakao':{const u=rtLinks(+b.dataset.g);if(u)b.href=u.kakao;break}   // 누르는 순간의 현재 위치로 출발지를 맞춘다
     case 'rtClear':if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='한 번 더 누르면 비움';setTimeout(()=>{if(b.isConnected){b.dataset.armed='';b.textContent='모두 비우기'}},3500);break}
       rtSet([],[]);closeModal();rtRefresh();toast('출장경로를 비웠습니다');break;
     case 'navAsk':b.hidden=true;$('#navBox').hidden=false;break;
