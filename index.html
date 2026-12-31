@@ -262,10 +262,11 @@ body:has(#foundBar:not([hidden])) #toast{bottom:calc(200px + env(safe-area-inset
 #routeBar p{margin:0;font-weight:700}
 #routeBar small{color:var(--muted);font-size:12.5px}
 #routeBar .row{margin-top:8px}
+#rtOrdMode{width:100%;margin-top:8px;min-height:40px}
 #routeBar .btn{padding:0 6px;font-size:14px;flex:1 1 auto}
 #app.rtpick #btnRoute,#app.rtpick #btnPts,#app.rtpick #addPt,#app.rtpick #foundBar,#app.rtpick #btnRouteL,#app.placing #btnRoute{display:none}
 #app.rtpick #listView{padding-bottom:124px}
-body:has(#app.rtpick) #toast{bottom:calc(200px + env(safe-area-inset-bottom,0px))}
+body:has(#app.rtpick) #toast{bottom:calc(270px + env(safe-area-inset-bottom,0px))}
 #rtDlg .rtord .btn{padding:0 6px;font-size:14px}
 #btnRouteL{width:100%;margin-top:8px}
 #list li button.rton{background:var(--accent-soft)}
@@ -332,7 +333,7 @@ body:has(#app.rtpick) #toast{bottom:calc(200px + env(safe-area-inset-bottom,0px)
         <div class="lcnt" id="lcnt"></div></div>
       <ul id="list"></ul>
     </section>
-    <div id="routeBar" hidden><p id="rtMsg"></p><small id="rtHint"></small><div class="row" id="rtPickRow"><button class="btn" data-act="rtCancel">취소</button><button class="btn" id="rtTab" data-act="rtTab"></button><button class="btn pri" id="rtMake" data-act="rtMake"></button></div><div class="row" id="rtOrdRow"><button class="btn" data-act="rtOrdCancel">취소</button><button class="btn" id="rtOrdUndo" data-act="rtOrdUndo">하나 되돌리기</button><button class="btn pri" id="rtOrdSave" data-act="rtOrdSave">순서 저장</button></div></div>
+    <div id="routeBar" hidden><p id="rtMsg"></p><small id="rtHint"></small><div class="row" id="rtPickRow"><button class="btn" data-act="rtCancel">취소</button><button class="btn" id="rtTab" data-act="rtTab"></button><button class="btn pri" id="rtMake" data-act="rtMake"></button></div><div class="row" id="rtOrdRow"><button class="btn" data-act="rtOrdCancel">취소</button><button class="btn" id="rtOrdUndo" data-act="rtOrdUndo">하나 되돌리기</button><button class="btn pri" id="rtOrdSave" data-act="rtOrdSave">순서 저장</button></div><button class="btn" id="rtOrdMode" data-act="rtOrdMode"></button></div>
     <aside id="sheet" hidden></aside>
     <aside id="info" hidden></aside>
   </div>
@@ -2114,7 +2115,7 @@ function locate(){
 /* ================= 출장경로 =================
    업무마다 고른 점의 번호와 순서만 업무 정보(proj.route)에 저장한다. 좌표는 따로 저장하지 않는다.
    거리와 순서는 직선거리 기준이며, 실제 도로 경로는 길찾기를 누르면 카카오맵·네이버지도가 계산한다. */
-const RT={ord:null,pick:false,back:null,changed:false,edit:false,ok:false};
+const RT={ord:null,swap:true,from:null,hist:[],note:'',pick:false,back:null,changed:false,edit:false,ok:false};
 const RT_MAX=30,RT_LEG=6;   // 고를 수 있는 곳 / 지도 앱에 한 번에 넘기는 곳(경유지 5 + 도착지 1)
 function rtRoute(){
   const r=(curMeta()||{}).route,L=S.layer;if(!r||!L)return {ids:[],done:[],at:new Map()};
@@ -2132,8 +2133,13 @@ function rtSync(){
   $('#btnRoute').hidden=!(S.layer&&S.layer.features.length);
   if(RT.ord&&!rtLeft().length)RT.ord=null;
   const on=RT.pick||!!RT.ord;$('#app').classList.toggle('rtpick',on);$('#routeBar').hidden=!on;if(!on)return;
-  $('#rtPickRow').hidden=!!RT.ord;$('#rtOrdRow').hidden=!RT.ord;
+  $('#rtPickRow').hidden=!!RT.ord;$('#rtOrdRow').hidden=$('#rtOrdMode').hidden=!RT.ord;
   if(RT.ord){
+    $('#rtOrdMode').textContent=RT.swap?'처음부터 다시 찍기':'두 곳만 바꾸기로 돌아가기';
+    if(RT.swap){
+      $('#rtMsg').textContent=RT.from!=null?`${rtNo(RT.from)}번과 바꿀 곳을 누르세요`:RT.note||'순서를 바꿀 곳을 누르세요';
+      $('#rtHint').textContent=RT.from!=null?'같은 곳을 다시 누르면 선택이 풀립니다.':RT.hist.length?'더 바꾸려면 계속 누르고, 끝나면 [순서 저장]을 누르세요.':'두 곳을 차례로 누르면 번호가 서로 바뀝니다.';
+      $('#rtOrdUndo').disabled=$('#rtOrdSave').disabled=!RT.hist.length;return}
     const q=rtSeq().length,all=rtLeft().length,dn=rtRoute().done.length;
     $('#rtMsg').textContent=q<all?`${dn+q+1}번째로 갈 곳을 누르세요 (${q}/${all})`:'순서를 모두 정했습니다';
     $('#rtHint').textContent=q<all?'번호를 다시 누르면 빠집니다. 안 누른 곳은 원래 순서대로 뒤에 붙습니다.':'[순서 저장]을 누르면 이 순서로 바뀝니다.';
@@ -2148,7 +2154,7 @@ function rtStart(){
   if(!S.layer||!S.layer.features.some(f=>!f.deleted)){toast('먼저 조사점을 불러오세요');return}
   if(PL)endPlace(false);deselect();$('#gres').hidden=true;
   const r=rtRoute();RT.back={ids:r.ids,done:r.done};RT.changed=false;RT.pick=true;rtRefresh()}
-function rtEnd(){if(!RT.pick&&!RT.ord)return;RT.pick=false;RT.ord=null;RT.back=null;rtRefresh()}
+function rtEnd(){if(!RT.pick&&!RT.ord)return;RT.pick=false;RT.ord=null;RT.from=null;RT.back=null;rtRefresh()}
 function rtCancel(){const b=RT.back;if(b&&RT.changed)rtSet(b.ids,b.done);rtEnd()}
 function rtToggle(i){
   const r=rtRoute(),f=featureOf(i);if(!f)return;
@@ -2161,17 +2167,34 @@ function rtToggle(i){
 function rtPaintList(){   // 점이 많아도 느려지지 않게 바뀐 줄만 고친다
   const ul=$('#list');ul.querySelectorAll('.rton').forEach(b=>{b.classList.remove('rton');b.querySelector('.no').textContent=pad(+b.dataset.i+1,3)});
   rtRoute().ids.forEach((i,n)=>{const b=ul.querySelector(`button[data-i="${i}"]`);if(b){b.classList.add('rton');b.querySelector('.no').textContent='✓ '+(n+1)}})}
-/* 지도에서 순서 정하기: 누른 차례대로 번호를 붙인다. [순서 저장]을 누르기 전에는 원래 순서를 바꾸지 않는다 */
+/* 지도에서 순서 바꾸기. [순서 저장]을 누르기 전에는 원래 순서를 바꾸지 않는다
+   RT.swap=true: 지금 번호를 둔 채 두 곳을 눌러 서로 바꾼다 / false: 빈 상태에서 누른 차례대로 번호를 붙인다 */
+/* 정하는 중인 순서에서의 번호. 바꾸기에서는 완료한 곳의 번호를 건너뛰어 출장경로 화면의 번호와 맞춘다 */
+function rtNo(i,r=rtRoute(),q=rtSeq()){
+  const k=q.indexOf(i);return RT.swap?r.ids.findIndex((x,n)=>!r.done.includes(x)&&r.ids.slice(0,n).filter(y=>!r.done.includes(y)).length===k)+1:r.done.length+k+1}
+function rtOrdMode(swap){RT.swap=swap;RT.from=null;RT.hist=[];RT.note='';RT.ord=swap?rtLeft().map(f=>f.i):[];rtSync();requestDraw()}
+function rtOrdUndo(){
+  if(RT.swap){if(RT.hist.length)RT.ord=RT.hist.pop();RT.from=null;RT.note=''}else RT.ord=rtSeq().slice(0,-1);
+  rtSync();requestDraw()}
 const rtSeq=()=>{const ok=new Set(rtLeft().map(f=>f.i));return (RT.ord||[]).filter(i=>ok.has(i))};
 function rtOrdStart(){
   if(rtLeft().length<2){toast('순서를 바꿀 출장지가 2곳 이상 남아 있어야 합니다');return}
-  closeModal();if(PL)endPlace(false);deselect();$('#gres').hidden=true;RT.ord=[];setTab('map');rtFit(true);rtRefresh()}
+  closeModal();if(PL)endPlace(false);deselect();$('#gres').hidden=true;rtOrdMode(true);setTab('map');rtRefresh();rtFit(true)}
 function rtOrdTap(px,py){   // 겹친 다른 점에 걸리지 않게 남은 출장지 가운데에서만 찾는다
   let best=null,bd=32;for(const f of rtLeft()){const d=Math.hypot(sx(f.wx)-px,sy(f.wy)-py);if(d<bd){bd=d;best=f}}
-  if(!best)return;const q=rtSeq();RT.ord=q.includes(best.i)?q.filter(i=>i!==best.i):[...q,best.i];rtSync();requestDraw()}
+  if(!best)return;const q=rtSeq();
+  if(RT.swap){
+    const a=RT.from,b=best.i;
+    if(a==null||a===b||!q.includes(a)){RT.from=a===b?null:b;RT.note=''}
+    else{
+      const na=rtNo(a),nb=rtNo(b);RT.hist.push(q);RT.ord=q.map(x=>x===a?b:x===b?a:x);RT.from=null;
+      RT.note=`${Math.min(na,nb)}번과 ${Math.max(na,nb)}번을 바꿨습니다`}
+    rtSync();requestDraw();return}
+  RT.ord=q.includes(best.i)?q.filter(i=>i!==best.i):[...q,best.i];rtSync();requestDraw()}
 function rtOrdSave(){
   const q=rtSeq(),r=rtRoute();if(!q.length)return;
-  rtSet([...r.ids.filter(i=>r.done.includes(i)),...q,...r.ids.filter(i=>!r.done.includes(i)&&!q.includes(i))],r.done);
+  if(RT.swap){let k=0;rtSet(r.ids.map(i=>r.done.includes(i)?i:q[k++]),r.done)}
+  else rtSet([...r.ids.filter(i=>r.done.includes(i)),...q,...r.ids.filter(i=>!r.done.includes(i)&&!q.includes(i))],r.done);
   rtEnd();openRoute(true);toast('출장 순서를 바꿨습니다')}
 /* 현재 위치. 가져오지 못하면 null */
 function rtLocate(){return new Promise(res=>{
@@ -2214,7 +2237,9 @@ async function rtMake(b){
 function rtFit(ord){   // ord: 순서 정하기 막대와 위쪽 버튼에 가리지 않게 여백을 더 둔다
   const r=rtRoute(),p=ord?rtLeft():r.ids.map(i=>r.at.get(i));if(!p.length||!M.w)return;
   const xs=p.map(f=>f.wx),ys=p.map(f=>f.wy),a=Math.min(...xs),b=Math.max(...xs),c=Math.min(...ys),d=Math.max(...ys);
-  M.cx=(a+b)/2;M.cy=(c+d)/2;M.z=Math.max(3,Math.min(17,Math.log2(Math.min(M.w*.7/Math.max(b-a,1e-9),M.h*(ord?.42:.6)/Math.max(d-c,1e-9))/256)));if(ord)M.cy-=12/SC();requestDraw()}
+  const bot=ord?$('#routeBar').offsetHeight+44:M.h*.2,top=ord?Math.min(180,Math.max(30,M.h-bot-150)):M.h*.2,free=Math.max(60,M.h-top-bot);
+  M.cx=(a+b)/2;M.z=Math.max(3,Math.min(17,Math.log2(Math.min(M.w*.7/Math.max(b-a,1e-9),free/Math.max(d-c,1e-9))/256)));
+  M.cy=(c+d)/2+(bot-top)/2/SC();requestDraw()}
 function rtDone(i){const r=rtRoute();rtSet(r.ids,r.done.includes(i)?r.done.filter(x=>x!==i):[...r.done,i]);requestDraw();openRoute()}
 function rtMove(i,d){const r=rtRoute(),a=[...r.ids],k=a.indexOf(i),j=k+d;if(k<0||j<0||j>=a.length)return;[a[k],a[j]]=[a[j],a[k]];rtSet(a,r.done);requestDraw();openRoute()}
 /* 남은 곳을 앞에서부터 6곳씩 묶는다. g번째 묶음의 길찾기 주소: 첫 묶음은 현재 위치에서, 다음 묶음은 앞 묶음의 마지막 출장지에서 출발한다 */
@@ -2247,7 +2272,7 @@ function openRoute(fresh){
       ${left.length>1?`<details class="rtone"><summary>다음 1곳만 길찾기: ${no(nx)}. ${esc(nx.name)}</summary><div class="nav">${A(one.kakao,'','카카오맵')}${A(one.naver,'','네이버지도')}</div></details>`:''}</div>`}
   openModal(`<div class="dlg" id="rtDlg"><h2>출장경로</h2>
     <p class="muted">${r.ids.length}곳 중 ${r.done.length}곳 완료${sum?` · 남은 직선거리 ${fmtDist(sum)}`:''}</p>${nav}
-    <div class="row rtord">${left.length>1?'<button class="btn" data-act="rtOrd">지도에서 순서 정하기</button>':''}<button class="btn" data-act="rtEdit">${RT.edit?'편집 끝':'목록에서 편집'}</button></div>
+    <div class="row rtord">${left.length>1?'<button class="btn" data-act="rtOrd">지도에서 순서 바꾸기</button>':''}<button class="btn" data-act="rtEdit">${RT.edit?'편집 끝':'목록에서 편집'}</button></div>
     <ol class="rtlist">${r.ids.map((i,k)=>{const f=r.at.get(i),dn=r.done.includes(i),d=leg.get(i);
       return `<li class="${dn?'done':''}"><span class="n">${k+1}</span><button class="nm" data-act="rtGo" data-i="${i}"><b>${esc(f.name)}</b><small>${[d==null?'':fmtDist(d),esc(addrOf(f)||'주소 없음')].filter(Boolean).join(' · ')}</small></button>${RT.edit
         ?`<button class="btn" data-act="rtUp" data-i="${i}" aria-label="위로" ${k?'':'disabled'}>▲</button><button class="btn" data-act="rtDown" data-i="${i}" aria-label="아래로" ${k<r.ids.length-1?'':'disabled'}>▼</button><button class="btn danger" data-act="rtDel" data-i="${i}">빼기</button>`
@@ -2268,8 +2293,9 @@ function drawRoute(c){
   c.font='700 13px '+(M.col.font||'sans-serif');c.textAlign='center';c.textBaseline='middle';
   for(let k=r.ids.length-1;k>=0;k--){const f=r.at.get(r.ids[k]),x=sx(f.wx),y=sy(f.wy),dn=r.done.includes(f.i);
     if(q&&!dn&&!q.includes(f.i)){c.beginPath();c.arc(x,y,12,0,7);c.fillStyle='#fff';c.fill();c.lineWidth=3;c.strokeStyle='#d1431a';c.stroke();continue}   // 아직 순서를 안 정한 곳
+    if(q&&f.i===RT.from){c.beginPath();c.arc(x,y,22,0,7);c.fillStyle='#ffd400';c.fill();c.lineWidth=2.5;c.strokeStyle='#1b221d';c.stroke()}   // 바꾸려고 고른 곳
     c.beginPath();c.arc(x,y,13,0,7);c.fillStyle=dn?'#2b7a4b':'#d1431a';c.fill();c.lineWidth=2.5;c.strokeStyle='#fff';c.stroke();
-    c.fillStyle='#fff';c.fillText(dn?'✓':String(q?r.done.length+q.indexOf(f.i)+1:k+1),x,y+.5)}
+    c.fillStyle='#fff';c.fillText(dn?'✓':String(q?rtNo(f.i,r,q):k+1),x,y+.5)}
   c.restore()}
 
 /* ================= 점 생성·이동·삭제 ================= */
@@ -2646,7 +2672,8 @@ document.addEventListener('click',async e=>{
     case 'sheetMin':{const sh=$('#sheet');sh.classList.toggle('min');b.textContent=sh.classList.contains('min')?'펼치기':'접기';break}
     case 'rtOpen':rtRoute().ids.length?openRoute(true):rtStart();break;
     case 'rtOrd':rtOrdStart();break;
-    case 'rtOrdUndo':RT.ord=rtSeq().slice(0,-1);rtSync();requestDraw();break;
+    case 'rtOrdUndo':rtOrdUndo();break;
+    case 'rtOrdMode':rtOrdMode(!RT.swap);break;
     case 'rtOrdSave':rtOrdSave();break;
     case 'rtOrdCancel':rtEnd();openRoute(true);break;
     case 'rtMore':closeModal();rtStart();break;
